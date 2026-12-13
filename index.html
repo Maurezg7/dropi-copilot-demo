@@ -1539,11 +1539,29 @@ function loadSample() {
   return samplePromise;
 }
 
-function claudeMode() {
-  if (sampleState === 'ready' || hasClaudeComplete()) return 'artifact';
-  if (getKey()) return 'api';
-  if (sampleState === 'pending') return 'pending';
+/* @puro:inicio */
+/* Dentro de un Artifact la API directa está bloqueada (CSP): ahí la API key nunca se usa
+   y, si el Claude del Artifact no está disponible, se pide iniciar sesión y aceptar el permiso. */
+function pickClaudeMode({ sample, complete, inArtifact, key }) {
+  if (sample === 'ready' || complete) return 'artifact';
+  if (sample === 'pending') return 'pending';
+  if (key && !inArtifact) return 'api';
   return 'none';
+}
+function noClaudeMessage(inArtifact) {
+  return inArtifact
+    ? 'Para generar aquí, inicia sesión en claude.ai, abre el enlace en una ventana normal (no de incógnito) y acepta el permiso de Claude. Dentro del Artifact no se usa API key.'
+    : 'Conecta Claude para generar: abre esta página como Artifact de Claude o configura una API key en ⚙️ Ajustes.';
+}
+function apiNetworkMessage(local) {
+  return local
+    ? 'No se pudo conectar con api.anthropic.com. Revisa la conexión, la clave y que la página se abra desde http://localhost o un sitio publicado (no file://).'
+    : 'No se pudo conectar con api.anthropic.com: algo bloquea la conexión (la red, un bloqueador de anuncios o una extensión de privacidad). Prueba sin extensiones o desde otra red.';
+}
+/* @puro:fin */
+
+function claudeMode() {
+  return pickClaudeMode({ sample: sampleState, complete: hasClaudeComplete(), inArtifact: hasClaudeUse(), key: getKey() });
 }
 
 function sampleError(e) {
@@ -2125,7 +2143,7 @@ async function askClaude(prompt, opts = {}) {
     return text;
   }
   if (mode === 'api') return askClaudeAPI(prompt, maxTokens, onText, signal);
-  const err = new Error('Conecta Claude para generar: abre esta página como Artifact de Claude o configura una API key en ⚙️ Ajustes.');
+  const err = new Error(noClaudeMessage(hasClaudeUse()));
   err.code = 'NO_CLAUDE';
   throw err;
 }
@@ -2161,8 +2179,7 @@ async function askClaudeAPI(prompt, maxTokens, onText, signal) {
       if (signal && signal.aborted) throw abortError();
       if (timedOut) throw new Error('La API no respondió en 60 segundos y se canceló. Intenta de nuevo.');
       const enLocal = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-      if (!enLocal) throw new Error('No se pudo usar Claude. Inicia sesión en claude.ai, abre de nuevo el enlace del artifact (sin incógnito) y acepta el permiso de Claude. Si pegaste una API key en ⚙️, bórrala.');
-      throw new Error('No se pudo conectar con api.anthropic.com. Revisa la conexión, la clave y que la página se abra desde http://localhost o un sitio publicado (no file://).');
+      throw new Error(apiNetworkMessage(enLocal));
     }
     if (!res.ok) {
       let detail = '';
@@ -3549,6 +3566,8 @@ function updateModeBox() {
     box.innerHTML = '<b>Conectando con Claude…</b>El Artifact está habilitando la generación. Si tarda, puedes pulsar el botón de generar igual: esperará a que Claude esté listo.';
   } else if (mode === 'api') {
     box.innerHTML = '<b class="ok">API key configurada</b>La generación llama directo a la API de Anthropic desde este navegador. Si abres la página en otra computadora, cada persona usa su propia clave.';
+  } else if (hasClaudeUse()) {
+    box.innerHTML = '<b>Claude sin conectar</b>Para generar en este Artifact, inicia sesión en claude.ai, abre el enlace en una ventana normal (no de incógnito) y acepta el permiso de Claude. La API key de abajo solo sirve fuera del Artifact (sitio publicado o local).';
   } else {
     box.innerHTML = '<b>Claude sin conectar</b>Dos opciones: abre esta página como Artifact de Claude (generación incluida) o pega una API key de Anthropic abajo. Sin una de las dos, los botones de generación muestran un aviso.';
   }
